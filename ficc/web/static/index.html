@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>KOFIA 벤치마크 → Zero Curve</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f1419;
+      --panel: #1a2332;
+      --text: #e7edf4;
+      --muted: #8b9cb3;
+      --accent: #3d8bfd;
+      --border: #2a3648;
+      --ok: #3ecf8e;
+      --warn: #f0c14b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+    .wrap { max-width: 1100px; margin: 0 auto; padding: 1.25rem; }
+    h1 { font-size: 1.35rem; font-weight: 600; margin: 0 0 0.5rem; }
+    p.lead { color: var(--muted); margin: 0 0 1rem; font-size: 0.95rem; }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 1rem;
+    }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1rem;
+    }
+    .drop {
+      border: 2px dashed var(--border);
+      border-radius: 10px;
+      padding: 2rem 1rem;
+      text-align: center;
+      color: var(--muted);
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    .drop:hover, .drop.focus { border-color: var(--accent); background: rgba(61, 139, 253, 0.06); }
+    .drop strong { color: var(--text); }
+    .thumb { max-width: 100%; max-height: 220px; margin-top: 0.75rem; border-radius: 6px; border: 1px solid var(--border); }
+    .row { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; margin: 0.5rem 0; }
+    label { font-size: 0.85rem; color: var(--muted); }
+    input[type="text"], input[type="number"], textarea {
+      background: #0d1117;
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 6px;
+      padding: 0.45rem 0.55rem;
+      font-size: 0.9rem;
+    }
+    input[type="number"] { width: 6.5rem; }
+    input[type="password"], input.wide { width: 100%; max-width: 28rem; }
+    textarea { width: 100%; min-height: 90px; font-family: ui-monospace, monospace; font-size: 0.8rem; }
+    details.adv { margin: 0.5rem 0; font-size: 0.85rem; color: var(--muted); }
+    details.adv summary { cursor: pointer; color: var(--accent); }
+    button {
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      border-radius: 6px;
+      padding: 0.55rem 1rem;
+      font-weight: 600;
+      cursor: pointer;
+      font-size: 0.9rem;
+    }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.secondary { background: #334155; }
+    .status { font-size: 0.85rem; color: var(--muted); min-height: 1.25rem; }
+    .status.ok { color: var(--ok); }
+    .status.warn { color: var(--warn); }
+    .tbl { width: 100%; border-collapse: collapse; font-size: 0.85rem; margin-top: 0.5rem; }
+    .tbl th, .tbl td { border-bottom: 1px solid var(--border); padding: 0.35rem 0.25rem; text-align: left; }
+    .tbl th { color: var(--muted); font-weight: 500; }
+    canvas { max-height: 360px; }
+    .hint { font-size: 0.8rem; color: var(--muted); margin-top: 0.75rem; }
+    .hint.ok { color: var(--ok); }
+    .hint.warn { color: var(--warn); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>국고·CD 호가 이미지 → Zero curve</h1>
+    <p class="lead">
+      화면에 표·스크린샷을 <strong>복사(Ctrl+C)</strong>한 뒤 아래 영역을 클릭하고 <strong>붙여넣기(Ctrl+V)</strong>하세요.
+      아래에 <strong>OpenAI API 키</strong>를 입력한 뒤 <strong>AI Vision</strong>으로 표를 읽으면 인식률이 좋습니다(서버에 <code>OPENAI_API_KEY</code>가 있으면 입력 생략 가능). 없으면 브라우저 <strong>OCR(Tesseract)</strong>을 사용합니다.
+      서버(QuantLib)가 부트스트랩한 연속복리 zero를 그립니다.
+    </p>
+
+    <div class="grid">
+      <div class="panel">
+        <div id="drop" class="drop" tabindex="0">
+          <div>여기를 클릭 후 <strong>Ctrl+V</strong>로 이미지 붙여넣기</div>
+          <div class="hint">또는 파일을 드래그 앤 드롭 (PNG/JPEG)</div>
+          <img id="thumb" class="thumb" alt="" hidden />
+        </div>
+        <label for="apiKey" style="display:block;margin-top:0.75rem;">OpenAI API 키</label>
+        <input type="password" id="apiKey" class="wide" autocomplete="off" placeholder="sk-… (서버에 키가 있으면 비워도 됨)" />
+        <div class="row" style="margin-top:0.35rem;">
+          <label><input type="checkbox" id="saveKeyInSession" /> 이 브라우저 탭 세션에만 키 저장 (공용 PC에서는 끄세요)</label>
+        </div>
+        <details class="adv">
+          <summary>고급: Base URL / 모델 (Azure 등)</summary>
+          <label for="openaiBaseUrl">Base URL (선택)</label>
+          <input type="text" id="openaiBaseUrl" class="wide" placeholder="비우면 api.openai.com 또는 서버 환경변수" />
+          <label for="openaiModel" style="display:block;margin-top:0.35rem;">Vision 모델 (선택)</label>
+          <input type="text" id="openaiModel" class="wide" placeholder="비우면 gpt-4o-mini 또는 서버 OPENAI_VISION_MODEL" />
+        </details>
+        <div class="row" style="margin-top:0.75rem;">
+          <button type="button" id="btnAi" disabled>AI로 추출 (Vision)</button>
+          <button type="button" id="btnOcr" disabled>이미지에서 숫자 추출 (OCR)</button>
+          <button type="button" id="btnCurve" class="secondary">Zero curve 그리기</button>
+        </div>
+        <div id="status" class="status"></div>
+        <p class="hint" id="aiHint"></p>
+        <p class="hint">
+          <strong>보안:</strong> API 키는 이 PC의 로컬 서버로만 전송됩니다. 외부에 사이트를 공개하지 마세요. 키는 서버 로그에 남기지 않도록 하되, 신뢰할 수 있는 환경에서만 사용하세요.
+          <br />
+          <strong>OCR</strong>은 표 품질·글꼴에 따라 오인식이 많습니다. 추출 후 값을 손으로 고치고 &ldquo;Zero curve 그리기&rdquo;를 누르세요.
+          퍼센트(2.93)로 찍힌 값은 자동으로 소수(0.0293)로 맞춥니다.
+        </p>
+        <label>OCR 원문 (수정 가능)</label>
+        <textarea id="ocrText" placeholder="OCR 결과가 여기에 표시됩니다."></textarea>
+      </div>
+
+      <div class="panel">
+        <div class="row">
+          <label>조회일 <input type="text" id="refDate" value="2026-04-10" /></label>
+        </div>
+        <table class="tbl">
+          <thead><tr><th>항목</th><th>연율 (소수)</th><th>연율 (%)</th></tr></thead>
+          <tbody>
+            <tr><td>CD 91일</td><td><input type="number" id="y_cd" step="any" /></td><td id="p_cd"></td></tr>
+            <tr><td>국고 1년</td><td><input type="number" id="y1" step="any" /></td><td id="p1"></td></tr>
+            <tr><td>국고 2년</td><td><input type="number" id="y2" step="any" /></td><td id="p2"></td></tr>
+            <tr><td>국고 3년</td><td><input type="number" id="y3" step="any" /></td><td id="p3"></td></tr>
+            <tr><td>국고 5년</td><td><input type="number" id="y5" step="any" /></td><td id="p5"></td></tr>
+            <tr><td>국고 10년</td><td><input type="number" id="y10" step="any" /></td><td id="p10"></td></tr>
+            <tr><td>국고 20년</td><td><input type="number" id="y20" step="any" /></td><td id="p20"></td></tr>
+            <tr><td>국고 30년</td><td><input type="number" id="y30" step="any" /></td><td id="p30"></td></tr>
+            <tr><td>국고 50년</td><td><input type="number" id="y50" step="any" /></td><td id="p50"></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="panel" style="margin-top:1rem;">
+      <canvas id="chart"></canvas>
+    </div>
+  </div>
+
+  <script>
+(function () {
+  const TREASURY_KEYS = [1, 2, 3, 5, 10, 20, 30, 50];
+  const drop = document.getElementById("drop");
+  const thumb = document.getElementById("thumb");
+  const btnAi = document.getElementById("btnAi");
+  const btnOcr = document.getElementById("btnOcr");
+  const btnCurve = document.getElementById("btnCurve");
+  const statusEl = document.getElementById("status");
+  const aiHint = document.getElementById("aiHint");
+  const ocrText = document.getElementById("ocrText");
+  const refDate = document.getElementById("refDate");
+  const apiKeyEl = document.getElementById("apiKey");
+  const saveKeyInSession = document.getElementById("saveKeyInSession");
+  const openaiBaseUrlEl = document.getElementById("openaiBaseUrl");
+  const openaiModelEl = document.getElementById("openaiModel");
+
+  const SK_API = "hy_ficc_openai_api_key";
+  const SK_BASE = "hy_ficc_openai_base_url";
+  const SK_MODEL = "hy_ficc_openai_model";
+
+  let blobUrl = null;
+  let lastFile = null;
+  let openaiInstalled = false;
+  let serverHasEnvKey = false;
+  let chart;
+
+  function setStatus(msg, cls) {
+    statusEl.textContent = msg || "";
+    statusEl.className = "status" + (cls ? " " + cls : "");
+  }
+
+  async function readHttpErrorDetail(res) {
+    const t = await res.text();
+    try {
+      const j = JSON.parse(t);
+      if (j.detail != null) {
+        return typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail);
+      }
+    } catch (_) { /* not JSON */ }
+    return t;
+  }
+
+  function normalizeYield(x) {
+    if (x == null || Number.isNaN(x)) return null;
+    if (x > 1.25) return x / 100;
+    return x;
+  }
+
+  function parseDateFromText(t) {
+    const m = t.match(/(20\d{2})\s*[-./년]\s*(\d{1,2})\s*[-./월]\s*(\d{1,2})/);
+    if (m) {
+      const y = m[1], mo = m[2].padStart(2, "0"), d = m[3].padStart(2, "0");
+      return y + "-" + mo + "-" + d;
+    }
+    const m2 = t.match(/(20\d{2})[-.](\d{2})[-.](\d{2})/);
+    if (m2) return m2[1] + "-" + m2[2] + "-" + m2[3];
+    return null;
+  }
+
+  function extractPercentTokens(text) {
+    const seen = new Set();
+    const out = [];
+    const patterns = [
+      /(\d{1,2}[.,]\d{1,4})/g,
+      /\b(\d\.\d{2,5})\b/g,
+    ];
+    for (let pi = 0; pi < patterns.length; pi++) {
+      const re = patterns[pi];
+      let x;
+      while ((x = re.exec(text)) !== null) {
+        const raw = x[1].replace(",", ".").replace(/\s/g, "");
+        const v = parseFloat(raw);
+        if (!Number.isFinite(v) || v < 0.15 || v > 40) continue;
+        const key = x.index + ":" + raw;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({ pos: x.index, value: normalizeYield(v) });
+      }
+    }
+    out.sort((a, b) => a.pos - b.pos);
+    return out;
+  }
+
+  function fillFromOcr(text) {
+    const d = parseDateFromText(text);
+    if (d) refDate.value = d;
+
+    const tokens = extractPercentTokens(text);
+    if (tokens.length < 9) {
+      setStatus(
+        "OCR로 유효한 수익률 숫자를 충분히 찾지 못했습니다. «AI로 추출»을 쓰거나 표를 더 크게 캡처·값을 직접 입력하세요.",
+        "warn"
+      );
+      return;
+    }
+
+    let start = 0;
+    const head = text.slice(0, Math.min(400, text.length));
+    if (/CD|C0|91/.test(head)) {
+      for (let i = 0; i < tokens.length; i++) {
+        const slice = text.slice(Math.max(0, tokens[i].pos - 30), tokens[i].pos + 30);
+        if (/91/.test(slice) && /CD|C0|91일/.test(slice)) {
+          start = i;
+          break;
+        }
+      }
+    }
+
+    const need = 1 + TREASURY_KEYS.length;
+    const picked = tokens.slice(start, start + need).map((t) => t.value);
+    if (picked.length < need) {
+      setStatus("필요한 개수(" + need + ")만큼 수익률을 찾지 못했습니다. OCR 텍스트를 손으로 정리해 주세요.", "warn");
+      return;
+    }
+
+    document.getElementById("y_cd").value = picked[0].toFixed(6);
+    TREASURY_KEYS.forEach((k, i) => {
+      const el = document.getElementById("y" + k);
+      if (el) el.value = picked[i + 1].toFixed(6);
+    });
+    syncPercentCols();
+    setStatus("OCR 기반으로 필드를 채웠습니다. 값 확인 후 Zero curve를 누르세요.", "ok");
+  }
+
+  function syncPercentCols() {
+    const ids = ["cd", "1", "2", "3", "5", "10", "20", "30", "50"];
+    const inputs = ["y_cd", "y1", "y2", "y3", "y5", "y10", "y20", "y30", "y50"];
+    inputs.forEach((id, i) => {
+      const v = parseFloat(document.getElementById(id).value);
+      const p = document.getElementById("p" + ids[i]);
+      if (p) p.textContent = Number.isFinite(v) ? (v * 100).toFixed(3) + " %" : "";
+    });
+  }
+
+  ["y_cd", "y1", "y2", "y3", "y5", "y10", "y20", "y30", "y50"].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener("input", syncPercentCols);
+  });
+
+  function updateAiButton() {
+    var hasKey = (apiKeyEl && apiKeyEl.value.trim()) || serverHasEnvKey;
+    /* openai 설치 여부는 버튼 활성화에 쓰지 않음: 설정 API 실패·지연 시에도 이미지+키만 있으면 시도 가능 */
+    btnAi.disabled = !lastFile || !hasKey;
+  }
+
+  function persistOptionalFields() {
+    if (!saveKeyInSession || !saveKeyInSession.checked) return;
+    try {
+      if (apiKeyEl && apiKeyEl.value) sessionStorage.setItem(SK_API, apiKeyEl.value);
+      if (openaiBaseUrlEl) sessionStorage.setItem(SK_BASE, openaiBaseUrlEl.value || "");
+      if (openaiModelEl) sessionStorage.setItem(SK_MODEL, openaiModelEl.value || "");
+    } catch (_) { /* private mode */ }
+  }
+
+  function loadSessionKeys() {
+    try {
+      var k = sessionStorage.getItem(SK_API);
+      if (k && apiKeyEl) {
+        apiKeyEl.value = k;
+        if (saveKeyInSession) saveKeyInSession.checked = true;
+      }
+      if (openaiBaseUrlEl && sessionStorage.getItem(SK_BASE))
+        openaiBaseUrlEl.value = sessionStorage.getItem(SK_BASE);
+      if (openaiModelEl && sessionStorage.getItem(SK_MODEL))
+        openaiModelEl.value = sessionStorage.getItem(SK_MODEL);
+    } catch (_) { /* */ }
+    updateAiButton();
+  }
+
+  function showImage(file) {
+    lastFile = file;
+    if (blobUrl) URL.revokeObjectURL(blobUrl);
+    blobUrl = URL.createObjectURL(file);
+    thumb.src = blobUrl;
+    thumb.hidden = false;
+    btnOcr.disabled = false;
+    updateAiButton();
+    setStatus("이미지 준비됨. API 키를 입력한 뒤 «AI로 추출», 또는 «OCR»을 누르세요.");
+  }
+
+  function fileToBase64(file) {
+    return new Promise(function (resolve, reject) {
+      const r = new FileReader();
+      r.onload = function () {
+        const s = r.result;
+        const i = String(s).indexOf(",");
+        resolve(i >= 0 ? s.slice(i + 1) : s);
+      };
+      r.onerror = reject;
+      r.readAsDataURL(file);
+    });
+  }
+
+  function normalizeRefDateStr(s) {
+    if (s == null) return "";
+    var t = String(s).replace(/\u00a0/g, " ").trim();
+    var m = t.match(/(20\d{2})[.\s\/-년]+\s*(\d{1,2})[.\s\/-월]+\s*(\d{1,2})/);
+    if (m) return m[1] + "-" + m[2].padStart(2, "0") + "-" + m[3].padStart(2, "0");
+    return t;
+  }
+
+  function normalizeRateField(v) {
+    if (v == null || v === "") return null;
+    var x = typeof v === "number" ? v : parseFloat(String(v).replace(",", "."));
+    if (!Number.isFinite(x)) return null;
+    if (x > 1.25) x = x / 100;
+    return x;
+  }
+
+  function applyAiPayload(data) {
+    if (!data || typeof data !== "object") return;
+    var ref = data.reference_date != null ? data.reference_date : data.referenceDate;
+    if (ref != null && ref !== "") refDate.value = normalizeRefDateStr(ref);
+    var cd = data.cd_91d_yield;
+    if (cd == null) cd = data.cd91d_yield != null ? data.cd91d_yield : data.cd_91d;
+    var cdn = normalizeRateField(cd);
+    if (cdn != null) document.getElementById("y_cd").value = cdn;
+    var tre = data.treasury_yields || data.treasuryYields;
+    if (!Array.isArray(tre)) return syncPercentCols();
+    tre.forEach(function (row, idx) {
+      var yr = row.years != null ? row.years : row.year;
+      if (yr == null && idx < TREASURY_KEYS.length) yr = TREASURY_KEYS[idx];
+      var ay = row.annual_yield;
+      if (ay == null) ay = row.yield != null ? row.yield : row.rate;
+      var v = normalizeRateField(ay);
+      if (v == null || yr == null) return;
+      var el = document.getElementById("y" + yr);
+      if (el) el.value = v;
+    });
+    syncPercentCols();
+  }
+
+  async function refreshAiConfig() {
+    try {
+      const res = await fetch("/api/ai-config");
+      if (!res.ok) throw new Error(await readHttpErrorDetail(res));
+      const cfg = await res.json();
+      openaiInstalled = !!cfg.openai_installed;
+      serverHasEnvKey = !!cfg.server_has_env_key;
+      if (aiHint) {
+        aiHint.textContent = cfg.message || "";
+        aiHint.className = "hint" + (openaiInstalled ? " ok" : "");
+      }
+      updateAiButton();
+    } catch (e) {
+      openaiInstalled = false;
+      serverHasEnvKey = false;
+      if (aiHint) {
+        aiHint.textContent =
+          "설정 API 조회 실패 — 서버 주소가 맞는지 확인하세요. API 키를 입력하면 «AI로 추출»을 쓸 수 있습니다.";
+        aiHint.className = "hint warn";
+      }
+      updateAiButton();
+    }
+  }
+
+  btnAi.addEventListener("click", async function () {
+    if (!lastFile) return;
+    if (!(apiKeyEl.value.trim() || serverHasEnvKey)) {
+      setStatus("OpenAI API 키를 입력하세요. (서버에 OPENAI_API_KEY가 설정된 경우만 비워도 됩니다)", "warn");
+      return;
+    }
+    setStatus("AI Vision 추출 중… (수 초 걸릴 수 있음)");
+    btnAi.disabled = true;
+    try {
+      const b64 = await fileToBase64(lastFile);
+      const bu = (openaiBaseUrlEl && openaiBaseUrlEl.value.trim()) || null;
+      const md = (openaiModelEl && openaiModelEl.value.trim()) || null;
+      const res = await fetch("/api/ai-extract", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          image_base64: b64,
+          mime_type: lastFile.type || "image/png",
+          openai_api_key: apiKeyEl.value.trim() || null,
+          openai_base_url: bu,
+          openai_vision_model: md,
+        }),
+      });
+      if (!res.ok) throw new Error(await readHttpErrorDetail(res));
+      const data = await res.json();
+      applyAiPayload(data);
+      ocrText.value = "[AI Vision 추출 완료]\n" + JSON.stringify(data, null, 2);
+      persistOptionalFields();
+      setStatus("AI 추출 완료. 값 확인 후 «Zero curve 그리기»를 누르세요.", "ok");
+    } catch (err) {
+      setStatus("AI 추출 오류: " + err, "warn");
+    } finally {
+      updateAiButton();
+    }
+  });
+
+  if (apiKeyEl) {
+    apiKeyEl.addEventListener("input", function () {
+      updateAiButton();
+      if (saveKeyInSession && saveKeyInSession.checked) persistOptionalFields();
+    });
+  }
+  if (saveKeyInSession) {
+    saveKeyInSession.addEventListener("change", function () {
+      if (saveKeyInSession.checked) persistOptionalFields();
+      else {
+        try {
+          sessionStorage.removeItem(SK_API);
+          sessionStorage.removeItem(SK_BASE);
+          sessionStorage.removeItem(SK_MODEL);
+        } catch (_) { /* */ }
+      }
+    });
+  }
+  if (openaiBaseUrlEl) openaiBaseUrlEl.addEventListener("blur", persistOptionalFields);
+  if (openaiModelEl) openaiModelEl.addEventListener("blur", persistOptionalFields);
+
+  drop.addEventListener("paste", (e) => {
+    const items = e.clipboardData && e.clipboardData.items;
+    if (!items) return;
+    for (let i = 0; i < items.length; i++) {
+      if (items[i].type.indexOf("image") !== -1) {
+        const f = items[i].getAsFile();
+        if (f) { showImage(f); e.preventDefault(); break; }
+      }
+    }
+  });
+
+  drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("focus"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("focus"));
+  drop.addEventListener("drop", (e) => {
+    e.preventDefault();
+    drop.classList.remove("focus");
+    const f = e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f && f.type.indexOf("image") === 0) showImage(f);
+  });
+
+  drop.addEventListener("click", () => drop.focus());
+
+  btnOcr.addEventListener("click", async () => {
+    if (!thumb.src) return;
+    setStatus("OCR 진행 중… (처음엔 언어 데이터를 내려받아 시간이 걸릴 수 있습니다)");
+    btnOcr.disabled = true;
+    try {
+      const r = await Tesseract.recognize(thumb.src, "kor+eng", { logger: (m) => {
+        if (m.status === "recognizing text") setStatus("OCR: " + Math.round(m.progress * 100) + "%");
+      }});
+      ocrText.value = r.data.text || "";
+      fillFromOcr(r.data.text || "");
+    } catch (err) {
+      setStatus("OCR 오류: " + err, "warn");
+    } finally {
+      btnOcr.disabled = false;
+    }
+  });
+
+  btnCurve.addEventListener("click", async () => {
+    const body = {
+      reference_date: refDate.value.trim(),
+      cd_91d_yield: parseFloat(document.getElementById("y_cd").value),
+      treasury_yields: TREASURY_KEYS.map((k) => ({
+        years: k,
+        months: 0,
+        annual_yield: parseFloat(document.getElementById("y" + k).value),
+      })),
+    };
+    if (!body.reference_date || Number.isNaN(body.cd_91d_yield)) {
+      setStatus("조회일과 CD 수익률을 확인하세요.", "warn");
+      return;
+    }
+    for (const r of body.treasury_yields) {
+      if (Number.isNaN(r.annual_yield)) {
+        setStatus("모든 국고 만기 수익률을 입력하세요.", "warn");
+        return;
+      }
+    }
+    setStatus("커브 계산 중…");
+    try {
+      const res = await fetch("/api/zero-curve", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) throw new Error(await readHttpErrorDetail(res));
+      const data = await res.json();
+      renderChart(data);
+      setStatus("Zero curve를 갱신했습니다.", "ok");
+    } catch (err) {
+      setStatus("서버 오류: " + err, "warn");
+    }
+  });
+
+  function renderChart(data) {
+    const d = data.dense;
+    const pillars = data.pillars || [];
+    const ctx = document.getElementById("chart");
+    if (chart) chart.destroy();
+    chart = new Chart(ctx, {
+      type: "line",
+      data: {
+        datasets: [
+          {
+            label: "Zero (연속복리, ACT/365)",
+            data: d.t.map((t, i) => ({ x: t, y: d.zero[i] })),
+            borderColor: "#3d8bfd",
+            backgroundColor: "rgba(61,139,253,0.1)",
+            fill: false,
+            tension: 0.15,
+            pointRadius: 0,
+          },
+          {
+            label: "부트스트랩 기둥",
+            type: "scatter",
+            data: pillars.map((p) => ({ x: p.t, y: p.zero })),
+            backgroundColor: "#3ecf8e",
+            pointRadius: 5,
+          },
+        ],
+      },
+      options: {
+        responsive: true,
+        parsing: false,
+        scales: {
+          x: {
+            type: "linear",
+            title: { display: true, text: "만기 t (년, ACT/365F)" },
+          },
+          y: {
+            title: { display: true, text: "Zero rate" },
+            ticks: {
+              callback: (v) => (v * 100).toFixed(2) + "%",
+            },
+          },
+        },
+        plugins: {
+          title: {
+            display: true,
+            text: "참조일 " + data.reference_date,
+          },
+          tooltip: {
+            callbacks: {
+              label: (c) => {
+                const y = c.parsed.y;
+                return (y * 100).toFixed(4) + "% (연속복리)";
+              },
+            },
+          },
+        },
+      },
+    });
+  }
+
+  (function defaults() {
+    const q = {
+      cd: 0.0282,
+      t: [0.02932, 0.03228, 0.03360, 0.03511, 0.03686, 0.03648, 0.03576, 0.03442],
+    };
+    document.getElementById("y_cd").value = q.cd;
+    TREASURY_KEYS.forEach((k, i) => {
+      document.getElementById("y" + k).value = q.t[i];
+    });
+    syncPercentCols();
+  })();
+
+  loadSessionKeys();
+  refreshAiConfig();
+})();
+  </script>
+</body>
+</html>

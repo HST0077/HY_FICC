@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+env/
+
+# 환경·비밀 (API 키 절대 커밋 금지 — 예시는 .env.example 만 커밋)
+.env
+
+# 도구
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+
+# Jupyter
+.ipynb_checkpoints/
+
+# 배포·빌드
+dist/
+build/
+*.egg-info/

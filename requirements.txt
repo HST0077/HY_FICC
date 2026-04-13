@@ -1,0 +1,6 @@
+QuantLib-Python>=1.32
+numpy>=1.24
+pandas>=2.0
+fastapi>=0.115
+uvicorn[standard]>=0.32
+openai>=1.40
