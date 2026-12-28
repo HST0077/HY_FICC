@@ -1,0 +1,11 @@
+{
+  "framework": "fastapi",
+  "buildCommand": "python scripts/build_hosted.py",
+  "functions": {
+    "app.py": {
+      "maxDuration": 300,
+      "includeFiles": "{ficc/**,migrations/**}",
+      "excludeFiles": "{tests/**,frontend/**,docs/**,build/**}"
+    }
+  }
+}

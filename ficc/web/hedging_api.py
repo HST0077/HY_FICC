@@ -150,7 +150,7 @@ def hedging_page():
 
 @router.get("/api/hedging/sample")
 def get_sample():
-    return {"input": sample_data(), "products": PRODUCTS}
+    return {"input": sample_data(), "products": PRODUCTS, "hosted": storage.published()}
 
 
 @router.post("/api/hedging/analyze")
@@ -184,22 +184,76 @@ def post_price(payload: dict[str, Any] = Body(...)):
 @router.get("/api/hedging/configuration")
 async def get_configuration():
     try:
+        if storage.published():
+            from ficc.web import hosted_portfolio
+            return await run_in_threadpool(hosted_portfolio.current)
         return await monitor.ensure()
-    except (InputError, EngineUnavailable) as exc:
+    except (InputError, EngineUnavailable, storage.StorageUnavailable) as exc:
         raise http_error(exc) from exc
 
 
 @router.put("/api/hedging/configuration")
 async def put_configuration(payload: dict[str, Any] = Body(...)):
     try:
+        if storage.published():
+            from ficc.web import hosted_portfolio
+            return await run_in_threadpool(hosted_portfolio.apply, payload)
         async with monitor.lock:
             return await monitor.apply(payload)
-    except (InputError, EngineUnavailable) as exc:
+    except (InputError, EngineUnavailable, storage.StorageUnavailable) as exc:
         raise http_error(exc) from exc
+
+
+@router.get("/api/hedging/revision")
+def get_revision():
+    try:
+        if storage.published():
+            return {"revision": storage.revision()}
+        return {"revision": monitor.revision}
+    except storage.StorageUnavailable as exc:
+        raise http_error(exc) from exc
+
+
+@router.post("/api/hedging/demo")
+def post_demo(payload: dict[str, Any] = Body(...)):
+    """Calculate one transient demo update when WebSocket transport is unavailable."""
+    from ficc.web import hosted_portfolio
+
+    data = payload.get("input")
+    tick = payload.get("tick")
+    revision = payload.get("revision")
+    if (not isinstance(data, dict) or not isinstance(data.get("market"), dict)
+            or type(tick) is not int or not 1 <= tick <= 1_000_000
+            or type(revision) is not int or revision < 0):
+        raise HTTPException(status_code=422, detail="샘플 스트리밍 입력이 잘못되었습니다.")
+    try:
+        market = data["market"]
+        curves = market.get("curves")
+        if not isinstance(curves, list) or len(curves) > 20:
+            raise InputError("수익률 곡선 입력이 잘못되었습니다.")
+        for curve in curves:
+            if not isinstance(curve, dict) or not isinstance(curve.get("zeros"), list) or len(curve["zeros"]) > 20:
+                raise InputError("수익률 곡선 입력이 잘못되었습니다.")
+        for key in ("kofr_zeros", "cd_zeros"):
+            if key in market and (not isinstance(market[key], list) or len(market[key]) > 20):
+                raise InputError("수익률 곡선 입력이 잘못되었습니다.")
+        if storage.published():
+            saved_revision = storage.revision()
+            if saved_revision != revision:
+                return hosted_portfolio.current()
+        return hosted_portfolio.demo(data, revision, tick)
+    except (InputError, EngineUnavailable, storage.StorageUnavailable) as exc:
+        raise http_error(exc) from exc
+    except (TypeError, KeyError, ValueError):
+        raise HTTPException(status_code=422, detail="샘플 스트리밍 입력이 잘못되었습니다.") from None
 
 
 @router.websocket("/api/hedging/stream")
 async def stream(websocket: WebSocket):
+    if storage.published():
+        from ficc.web import hosted_portfolio
+        await hosted_portfolio.stream(websocket)
+        return
     await websocket.accept()
     try:
         await monitor.ensure()

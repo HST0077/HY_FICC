@@ -34,6 +34,7 @@ export interface Input {
 }
 
 export interface Snapshot {
+  hosted?: boolean;
   revision: number;
   source: string;
   timestamp: string;

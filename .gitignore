@@ -30,3 +30,6 @@ build/
 node_modules/
 *.sqlite3
 *.pyd
+ficc/_native/
+.pglite/
+.vercel/

@@ -53,10 +53,21 @@ def load_engine():
             ROOT / "build" / "cmake" / ("ficc_pricing" + suffix),
         ]
         override = os.environ.get("FICC_PYTHON_MODULE")
+        deployed = ROOT / "ficc" / "_native" / ("ficc_pricing" + suffix)
         if override:
             path = Path(override)
             if not path.is_file():
                 raise EngineUnavailable(f"Python 바인딩을 찾을 수 없습니다: {path}")
+        elif deployed.is_file() and (
+            os.environ.get("CURSOR_APP_ID", "").strip()
+            or os.environ.get("VERCEL", "").strip()
+            or os.environ.get("FICC_VERIFY_DEPLOYMENT") == "1"
+        ):
+            # Deployment copies can change file timestamps; the build step
+            # compiles this module for the exact runtime Python version.
+            path = deployed
+        elif os.environ.get("CURSOR_APP_ID", "").strip() or os.environ.get("VERCEL", "").strip():
+            raise EngineUnavailable("배포된 서버에 C++ 가격평가 모듈이 없습니다. 빌드 설정을 확인하고 다시 게시하세요.")
         else:
             fresh = [p for p in candidates if not _stale(p)]
             if fresh:

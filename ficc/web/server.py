@@ -8,12 +8,13 @@ import re
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from ficc.web.hedging_api import router as hedging_router
+from ficc.hedging import storage
+from ficc.web.hedging_api import hedging_page, router as hedging_router
+from ficc.web.hosted import HostedMiddleware
 
 _DATA_URL = re.compile(r"^data:(image/[\w.+-]+);base64,(.+)$", re.IGNORECASE | re.DOTALL)
 
@@ -22,25 +23,20 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 app = FastAPI(title="HY_FICC", version="0.2.0")
 app.include_router(hedging_router)
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# The UI and API are served from the same origin; cross-origin access is disabled.
+app.add_middleware(HostedMiddleware)
 
 
 class TreasuryRow(BaseModel):
-    years: int
-    months: int = 0
+    years: int = Field(..., ge=0, le=100)
+    months: int = Field(0, ge=0, le=1200)
     annual_yield: float = Field(..., description="연율 소수(0.029 = 2.9%)")
 
 
 class ZeroCurveRequest(BaseModel):
     reference_date: str = Field(..., description="YYYY-MM-DD")
     cd_91d_yield: float
-    treasury_yields: list[TreasuryRow]
+    treasury_yields: list[TreasuryRow] = Field(..., max_length=100)
 
 
 class AIExtractRequest(BaseModel):
@@ -108,7 +104,7 @@ def _openai_error_detail(exc: BaseException) -> tuple[int, str]:
 
 @app.get("/api/ai-config")
 def ai_config() -> dict:
-    has_env_key = bool(os.environ.get("OPENAI_API_KEY", "").strip())
+    has_env_key = not storage.published() and bool(os.environ.get("OPENAI_API_KEY", "").strip())
     try:
         import openai  # noqa: F401
 
@@ -135,6 +131,11 @@ def ai_config() -> dict:
 def post_ai_extract(body: AIExtractRequest) -> dict:
     from ficc.web.vision_extract import extract_yields_from_image_base64
 
+    if storage.published():
+        if (body.openai_base_url or "").strip().rstrip("/") not in ("", "https://api.openai.com/v1"):
+            raise HTTPException(status_code=422, detail="게시된 앱에서는 기본 OpenAI 주소만 사용할 수 있습니다.")
+        if not (body.openai_api_key or "").strip():
+            raise HTTPException(status_code=422, detail="게시된 앱에서 AI 추출을 사용하려면 본인의 API 키를 입력하세요.")
     raw = body.image_base64.strip()
     if raw.startswith("data:"):
         b64, mime = _split_data_url(raw)
@@ -147,8 +148,8 @@ def post_ai_extract(body: AIExtractRequest) -> dict:
             b64,
             mime_type=mime,
             api_key=body.openai_api_key,
-            base_url=body.openai_base_url,
-            model=body.openai_vision_model,
+            base_url="https://api.openai.com/v1" if storage.published() else body.openai_base_url,
+            model=(body.openai_vision_model or "gpt-4o-mini") if storage.published() else body.openai_vision_model,
         )
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
@@ -180,6 +181,13 @@ def health() -> dict:
 
 @app.get("/")
 def index() -> FileResponse:
+    if storage.published():
+        return hedging_page()
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/zero-curve")
+def zero_curve_page() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
 
 

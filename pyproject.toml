@@ -1,0 +1,11 @@
+[tool.vercel]
+entrypoint = "app:app"
+
+[tool.vercel.scripts]
+build = "python scripts/build_hosted.py"
+
+[tool.vercel.fastapi.static]
+cdn = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

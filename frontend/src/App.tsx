@@ -33,10 +33,24 @@ export default function App() {
   const socket = useRef<WebSocket | null>(null);
   const revision = useRef(0);
   const file = useRef<HTMLInputElement>(null);
+  const latest = useRef<Snapshot | null>(null);
+  const [fallback, setFallback] = useState(false);
+  const fallbackRef = useRef(false);
+  const demoRunning = useRef(false);
+  const demoGeneration = useRef(0);
 
   const accept = (s: Snapshot, force = false) => {
+    const previous = latest.current;
     if (!force && s.revision < revision.current) return;
+    if (!force && s.hosted && previous?.hosted && s.revision === previous.revision
+        && s.timestamp < previous.timestamp) return;
     revision.current = s.revision;
+    latest.current = s;
+    if (s.hosted && s.source !== 'demo' && demoRunning.current && previous
+        && s.revision !== previous.revision) {
+      demoRunning.current = false;
+      demoGeneration.current += 1;
+    }
     setSnapshot(s);
     if (hedgeMode.current === 'recommended') {
       setHedgesState(recommended(s.result));
@@ -58,10 +72,30 @@ export default function App() {
     let timer: number | undefined;
     const message = (e: unknown) => e instanceof Error ? e.message : String(e);
 
-    api('/sample').then(d => { if (!disposed) setProducts(d.products); })
-      .catch(e => { if (!disposed) setError(message(e)); });
+    let hosted = false;
+    let failures = 0;
+    api('/sample').then(d => {
+      if (!disposed) { setProducts(d.products); hosted = !!d.hosted; }
+    }).catch(e => { if (!disposed) setError(message(e)); });
     api<Snapshot>('/configuration').then(s => { if (!disposed) accept(s); })
       .catch(e => { if (!disposed) setError(message(e)); });
+
+    let polling = false;
+    const poll = window.setInterval(async () => {
+      if (disposed || !fallbackRef.current || polling) return;
+      polling = true;
+      try {
+        const r = await api<{ revision: number }>('/revision');
+        if (latest.current && r.revision !== latest.current.revision) {
+          const s = await api<Snapshot>('/configuration');
+          if (!disposed) accept(s);
+        }
+      } catch {
+        // The next poll retries transient connection failures.
+      } finally {
+        polling = false;
+      }
+    }, 5000);
 
     const connect = () => {
       if (disposed) return;
@@ -69,11 +103,21 @@ export default function App() {
       const ws = new WebSocket(`${protocol}//${window.location.host}/api/hedging/stream`);
       socket.current = ws;
       let first = true;
-      ws.onopen = () => { if (!disposed) setConnected(true); };
+      ws.onopen = () => {
+        if (disposed) return;
+        failures = 0;
+        setConnected(true);
+      };
       ws.onmessage = event => {
         if (disposed) return;
         const data = JSON.parse(event.data);
         if (data.type === 'update') {
+          if (fallbackRef.current) {
+            fallbackRef.current = false;
+            setFallback(false);
+            demoRunning.current = false;
+            demoGeneration.current += 1;
+          }
           accept(data, first);
           first = false;
         } else if (data.type === 'stream_status') {
@@ -86,7 +130,15 @@ export default function App() {
       ws.onclose = () => {
         if (disposed) return;
         setConnected(false);
-        timer = window.setTimeout(connect, 2000);
+        if (!first) {
+          setSnapshot(s => s?.hosted ? { ...s, streaming: false } : s);
+        }
+        failures += 1;
+        if ((hosted || latest.current?.hosted) && failures >= 2) {
+          fallbackRef.current = true;
+          setFallback(true);
+        }
+        timer = window.setTimeout(connect, fallbackRef.current ? 15000 : 2000);
       };
       ws.onerror = () => ws.close();
     };
@@ -94,6 +146,9 @@ export default function App() {
     return () => {
       disposed = true;
       window.clearTimeout(timer);
+      window.clearInterval(poll);
+      demoRunning.current = false;
+      demoGeneration.current += 1;
       socket.current?.close();
     };
   }, []);
@@ -124,6 +179,37 @@ export default function App() {
   };
 
   const toggleStream = () => {
+    if (fallbackRef.current && latest.current) {
+      const generation = ++demoGeneration.current;
+      if (demoRunning.current) {
+        demoRunning.current = false;
+        setSnapshot(s => s ? { ...s, streaming: false } : s);
+        return;
+      }
+      demoRunning.current = true;
+      setSnapshot(s => s ? { ...s, streaming: true } : s);
+      let tick = 0;
+      const run = async () => {
+        if (!demoRunning.current || generation !== demoGeneration.current) return;
+        const current = latest.current;
+        if (!current) return;
+        try {
+          const next = await api<Snapshot>('/demo', 'POST', {
+            input: current.input, revision: current.revision, tick: ++tick,
+          });
+          if (!demoRunning.current || generation !== demoGeneration.current) return;
+          accept(next);
+          if (demoRunning.current) window.setTimeout(run, 5000);
+        } catch (e) {
+          if (generation !== demoGeneration.current) return;
+          demoRunning.current = false;
+          setError(e instanceof Error ? e.message : String(e));
+          setSnapshot(s => s ? { ...s, streaming: false } : s);
+        }
+      };
+      window.setTimeout(run, 5000);
+      return;
+    }
     const ws = socket.current;
     if (!ws || ws.readyState !== WebSocket.OPEN || !snapshot) return;
     ws.send(JSON.stringify({ action: snapshot.streaming ? 'stop' : 'start', interval: 5 }));
@@ -195,7 +281,7 @@ export default function App() {
         {pages.map(([id, label]) => <a key={id} href={'#' + id} className={page === id ? 'active' : ''} aria-current={page === id ? 'page' : undefined}>{label}</a>)}
       </nav>
       <div className="sidebar-bottom">
-        <a href="/">국고·CD Zero Curve 도구 ↗</a>
+        <a href="/zero-curve">국고·CD Zero Curve 도구 ↗</a>
         <small>C++ 가격평가 코어 · v0.2</small>
       </div>
     </aside>
@@ -215,8 +301,8 @@ export default function App() {
       <div className="status-bar">
         <span className="badge sample">{input?.market.source === 'sample' ? '샘플 데이터' : input ? '사용자 데이터' : '불러오는 중'}</span>
         <span>{input?.market.source === 'sample' ? '실제 시장 호가가 아닌 합성 데이터입니다.' : ''}</span>
-        <span className={'connection ' + (connected ? 'online' : '')}>{connected ? 'WebSocket 연결됨' : 'WebSocket 연결 중'}</span>
-        <button className="secondary small" onClick={toggleStream} disabled={!connected || !snapshot}>
+        <span className={'connection ' + (connected || fallback ? 'online' : '')}>{connected ? 'WebSocket 연결됨' : fallback ? 'HTTP 자동 갱신' : 'WebSocket 연결 중'}</span>
+        <button className="secondary small" onClick={toggleStream} disabled={(!connected && !fallback) || !snapshot}>
           {snapshot?.streaming ? '샘플 스트리밍 중지' : '샘플 스트리밍 시작'}
         </button>
         {result && <span className="run-info">

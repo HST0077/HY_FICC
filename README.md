@@ -45,6 +45,8 @@ python3 tests/browser_hedging.py
 
 모델, 입력 규칙, 한계와 향후 확장 계획은 [상세 문서](docs/ir-hedging.md)를 참고하세요. 기존 국고·CD Zero Curve 도구는 <http://127.0.0.1:8765/>에서 계속 사용할 수 있습니다.
 
+웹 게시와 게시된 앱의 PostgreSQL 저장 방식은 [상세 문서](docs/ir-hedging.md#웹-게시)를 참고하세요.
+
 ## 기존 Zero Curve 도구
 
 국고·CD 벤치마크 호가로 **zero curve**(QuantLib 부트스트랩)를 그리는 로컬 웹 도구입니다. 이미지 붙여넣기, 브라우저 OCR, OpenAI Vision 추출을 지원합니다.
