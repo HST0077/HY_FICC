@@ -25,3 +25,8 @@ Thumbs.db
 dist/
 build/
 *.egg-info/
+
+# Frontend and local data
+node_modules/
+*.sqlite3
+*.pyd

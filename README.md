@@ -1,5 +1,52 @@
 # HY_FICC
 
+## 이자율 파생상품 헤징 대시보드
+
+C++ 가격평가 엔진과 React 화면으로 IRS, CRS, 구조화채권, 스왑션 등의 평가액과 위험을 확인하고 헤지를 검토하는 로컬 시스템입니다. 초기 화면은 **실제 시장 호가가 아닌 합성 샘플 데이터**를 사용합니다.
+
+Linux/macOS에서 저장소 루트 기준으로 실행합니다.
+
+```bash
+python3 -m pip install -r requirements.txt
+python3 -m uvicorn ficc.web.server:app --host 127.0.0.1 --port 8765
+```
+
+브라우저에서 <http://127.0.0.1:8765/hedging>을 엽니다. 첫 실행 시 C++17 컴파일러로 pybind11 모듈을 자동 빌드합니다. Python 개발 헤더가 필요합니다(Ubuntu: `python3-dev`). 기본 컴파일러에 문제가 있으면 `CXX=g++`처럼 지정할 수 있습니다. 빌드된 프론트엔드가 포함되어 있으므로 실행만 할 때는 Node.js가 필요하지 않습니다.
+
+CMake로 직접 빌드하려면:
+
+```bash
+cmake -S ir_pricing_engine -B build/cmake -DCMAKE_BUILD_TYPE=Release
+cmake --build build/cmake -j
+ctest --test-dir build/cmake --output-on-failure
+```
+
+프론트엔드를 수정한 경우:
+
+```bash
+cd frontend
+npm ci
+npm run build
+```
+
+테스트:
+
+```bash
+python3 -m pip install -r requirements-dev.txt
+python3 -m pytest -q tests
+```
+
+서버를 실행한 상태에서 브라우저 테스트를 실행할 수 있습니다. 이 테스트는 현재 포트폴리오를 샘플 데이터로 초기화합니다. Playwright 브라우저가 필요하며, 설치된 Chrome을 쓰려면 `CHROME_PATH=/usr/bin/google-chrome`을 지정합니다.
+
+```bash
+python3 -m playwright install chromium
+python3 tests/browser_hedging.py
+```
+
+모델, 입력 규칙, 한계와 향후 확장 계획은 [상세 문서](docs/ir-hedging.md)를 참고하세요. 기존 국고·CD Zero Curve 도구는 <http://127.0.0.1:8765/>에서 계속 사용할 수 있습니다.
+
+## 기존 Zero Curve 도구
+
 국고·CD 벤치마크 호가로 **zero curve**(QuantLib 부트스트랩)를 그리는 로컬 웹 도구입니다. 이미지 붙여넣기, 브라우저 OCR, OpenAI Vision 추출을 지원합니다.
 
 ## GitHub에 올리기 (처음 한 번)

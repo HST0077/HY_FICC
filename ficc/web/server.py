@@ -13,13 +13,14 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from ficc.web.curve_api import build_quotes_from_payload, zero_curve_payload
+from ficc.web.hedging_api import router as hedging_router
 
 _DATA_URL = re.compile(r"^data:(image/[\w.+-]+);base64,(.+)$", re.IGNORECASE | re.DOTALL)
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
-app = FastAPI(title="HY_FICC Zero Curve", version="0.1.0")
+app = FastAPI(title="HY_FICC", version="0.2.0")
+app.include_router(hedging_router)
 
 app.add_middleware(
     CORSMiddleware,
@@ -160,6 +161,13 @@ def post_ai_extract(body: AIExtractRequest) -> dict:
 
 @app.post("/api/zero-curve")
 def post_zero_curve(body: ZeroCurveRequest) -> dict:
+    try:
+        from ficc.web.curve_api import build_quotes_from_payload, zero_curve_payload
+    except ImportError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="기존 Zero Curve 기능을 사용하려면 QuantLib을 설치하세요.",
+        ) from exc
     rows = [(r.years, r.months, r.annual_yield) for r in body.treasury_yields]
     q = build_quotes_from_payload(body.reference_date, body.cd_91d_yield, rows)
     return zero_curve_payload(q)
