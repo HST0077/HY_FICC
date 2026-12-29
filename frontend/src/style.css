@@ -69,6 +69,8 @@ table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-nu
 th, td { padding: 9px 10px; border-bottom: 1px solid #edf0f4; text-align: right; white-space: nowrap; }
 th { background: #f7f9fc; font-weight: 600; color: #435166; }
 th:first-child { text-align: left; }
+tfoot th, tfoot td { background: #f7f9fc; font-weight: 700; border-top: 1px solid var(--border); }
+tr.aux-row th, tr.aux-row td { background: #fbfcfe; color: #435166; }
 .edit-table th:first-child { position: sticky; left: 0; z-index: 1; }
 .edit-table td { padding: 4px; }
 .edit-table input { width: 76px; padding: 5px 6px; text-align: right; font-size: 12px; }

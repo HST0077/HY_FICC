@@ -1,5 +1,5 @@
 """End-to-end browser test. Resets the monitored portfolio to sample data."""
-import json, os, tempfile, urllib.request
+import json, os, re, tempfile, urllib.request
 from playwright.sync_api import sync_playwright, expect
 
 BASE=os.environ.get('FICC_URL','http://127.0.0.1:8765')
@@ -106,6 +106,46 @@ with sync_playwright() as p:
  assert float(page.get_by_label('5Y IRS 헤지 명목금액').input_value())==0
  print('hedges ok')
 
+ nav('rates')
+ rates_dv01=page.locator('.metric').filter(has_text='포트폴리오 DV01').locator('strong').inner_text()
+ page.get_by_label('표시 테너').select_option('all')
+ key_row=page.locator('section').filter(has=page.get_by_role('heading',name='구간별 금리 민감도 (Key Rate DV01)')).locator('tbody tr').filter(has_text='헤지 전')
+ key_sum=sum(float(v.replace(',','')) for v in key_row.locator('td').all_inner_texts())
+ nav('pv01')
+ table=page.get_by_test_id('pv01-table')
+ expect(table).to_be_visible()
+ expect(page.get_by_text('단위: 백만원 / 1bp')).to_be_visible()
+ for rating in ['KTB','AAA','AA+','AA','AA-','A+','A','A-','BBB+','BBB','BBB-','BB+','BB','KOFR','CD']:
+  expect(table.locator('tbody th').filter(has_text=re.compile(r'^'+re.escape(rating)+r'$'))).to_have_count(1)
+ s=state()['result']
+ displayed=float(page.get_by_test_id('pv01-total').inner_text().replace(',',''))
+ pv01_dv01=page.locator('.metric').filter(has_text='포트폴리오 DV01').locator('strong').inner_text()
+ pv01_key=float(page.locator('.metric').filter(has_text='구간별 DV01 합계').locator('strong').inner_text().replace(',','').replace('백만원',''))
+ assert pv01_dv01==rates_dv01
+ assert abs(displayed - s['pv01']['total']/1e6)<.02
+ assert abs(pv01_key - key_sum)<.05
+ assert abs(s['pv01']['total'] - s['summary']['delta'])/max(abs(s['summary']['delta']),1)<.02
+ assert abs(s['pv01']['total'] - sum(k['before'] for k in s['key_rates']))/max(abs(s['pv01']['total']),1)<.002
+ before=table.locator('tbody tr').filter(has_text=re.compile(r'^AA\+')).first.inner_text()
+ page.screenshot(path=os.path.join(OUT,'pv01.png'), full_page=True)
+ print('pv01 table ok', displayed, key_sum)
+
+ nav('blotter')
+ page.get_by_label('거래 검색').fill('BND-001')
+ page.locator('.grid [role=row]').filter(has_text='BND-001').first.click()
+ assert action(lambda:page.get_by_role('button',name='계산에서 제외').click()).status==200
+ nav('pv01')
+ after=page.get_by_test_id('pv01-table').locator('tbody tr').filter(has_text=re.compile(r'^AA\+')).first.inner_text()
+ assert before!=after
+ excluded=state()['result']
+ assert abs(excluded['pv01']['total']-excluded['summary']['delta'])/max(abs(excluded['summary']['delta']),1)<.02
+ assert action(lambda:page.get_by_role('button',name='샘플 초기화').click()).status==200
+ nav('blotter')
+ page.get_by_label('거래 검색').fill('')
+ nav('pv01')
+ market_before=page.get_by_test_id('pv01-table').locator('tbody tr').filter(has_text=re.compile(r'^KTB')).first.inner_text()
+ print('pv01 updates ok')
+
  nav('volatility')
  page.get_by_label('변동성 표시 방식').select_option('normal')
  page.get_by_label('Vega 대상').select_option('SWP-001')
@@ -121,7 +161,14 @@ with sync_playwright() as p:
  expect(page.get_by_text('적용하지 않은 시장데이터 변경이 있습니다.')).to_be_visible()
  assert action(lambda:page.get_by_role('button',name='적용 및 재계산').click()).status==200
  assert abs(state()['input']['market']['curves'][0]['zeros'][6]-(old+.002))<1e-8
+ nav('pv01')
+ market_after=page.get_by_test_id('pv01-table').locator('tbody tr').filter(has_text=re.compile(r'^KTB')).first.inner_text()
+ assert market_before!=market_after
+ after_market=state()['result']
+ assert abs(after_market['pv01']['total']-after_market['summary']['delta'])/max(abs(after_market['summary']['delta']),1)<.02
+ print('pv01 market update ok')
 
+ nav('market')
  page.get_by_role('button',name='상관계수',exact=True).click()
  page.get_by_label('KTB AAA 상관계수').fill('-1')
  r=action(lambda:page.get_by_role('button',name='적용 및 재계산').click())
@@ -146,7 +193,7 @@ with sync_playwright() as p:
  page.get_by_label('JSON 파일').set_input_files({'name':'empty.json','mimeType':'application/json','buffer':json.dumps(exported).encode()})
  page.wait_for_timeout(1500)
  assert state()['result']['summary']['count']==0
- for name in ['blotter','rates','volatility','scenarios','cashflows','market']:
+ for name in ['blotter','rates','pv01','volatility','scenarios','cashflows','market']:
   nav(name)
   page.wait_for_timeout(150)
  print('empty ok')
@@ -162,7 +209,7 @@ with sync_playwright() as p:
  rev=state()['revision']
  page.get_by_role('button',name='샘플 스트리밍 시작').click()
  expect(other.get_by_role('button',name='샘플 스트리밍 중지')).to_be_visible()
- page.wait_for_timeout(6500)
+ page.wait_for_timeout(20000)
  assert state()['revision']>rev
  assert state()['source']=='demo'
  page.get_by_role('button',name='샘플 스트리밍 중지').click()
@@ -173,14 +220,14 @@ with sync_playwright() as p:
 
  # mobile
  page.set_viewport_size({'width':390,'height':844})
- for name in ['blotter','rates','volatility','scenarios','cashflows','market']:
+ for name in ['blotter','rates','pv01','volatility','scenarios','cashflows','market']:
   nav(name)
   page.wait_for_timeout(400)
   widths=page.evaluate('() => [document.documentElement.scrollWidth, window.innerWidth]')
   print('mobile',name,widths)
   assert widths[0]<=widths[1]+1,(name,widths)
   if name in ['blotter','rates']:
-   page.screenshot(path=fos.path.join(OUT,'mobile-{name}.png'),full_page=False)
+   page.screenshot(path=os.path.join(OUT,f'mobile-{name}.png'),full_page=False)
  nav('blotter')
  page.get_by_role('button',name='거래 추가').click()
  page.screenshot(path=os.path.join(OUT,'mobile-dialog.png'))

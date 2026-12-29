@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Cashflows from './Cashflows';
 import Market from './Market';
+import Pv01 from './Pv01';
 import TradeDialog from './TradeDialog';
 import { Blotter, KeyRates, Scenarios, Volatility } from './Views';
 import { HedgeMap, Input, Product, Snapshot, Trade, api, clone, recommended } from './types';
@@ -8,6 +9,7 @@ import { HedgeMap, Input, Product, Snapshot, Trade, api, clone, recommended } fr
 const pages = [
   ['blotter', '거래 · 그릭스', '북과 거래별 평가액 및 위험 민감도'],
   ['rates', '금리 위험 · 헤지', '구간별 DV01과 가상 헤지에 따른 잔여 위험'],
+  ['pv01', '신용등급 · PV01', '신용등급과 테너별 포트폴리오 PV01'],
   ['volatility', '변동성 · 베가', '스왑션 Vega와 SABR 변동성 표면'],
   ['scenarios', '시나리오 · 페이오프', '금리 충격에 따른 손익과 상품별 페이오프'],
   ['cashflows', '현금흐름', '거래 및 신용등급별 예상 현금흐름'],
@@ -315,6 +317,7 @@ export default function App() {
       {!props ? <div className="panel empty">C++ 코어에서 포트폴리오를 계산하고 있습니다…</div> : <>
         {page === 'blotter' && <Blotter {...props} />}
         {page === 'rates' && <KeyRates {...props} />}
+        {page === 'pv01' && <Pv01 input={props.input} result={props.result} />}
         {page === 'volatility' && <Volatility {...props} />}
         {page === 'scenarios' && <Scenarios {...props} />}
         {page === 'cashflows' && <Cashflows input={props.input} result={props.result} selected={selected} select={setSelected} />}

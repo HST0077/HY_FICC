@@ -6,6 +6,7 @@ namespace ficc {
 struct Scenario {
   std::string name, kind;
   int index = -1;
+  int curve = -1;
   double amount = 0;
   Market market;
 };

@@ -97,6 +97,69 @@ def test_key_rate_dv01_matches_independent_bond_calculation(data):
     assert r["summary"]["delta"] < 0
 
 
+def test_pv01_table_matches_independent_bond_and_risk_totals(data, portfolio):
+    ratings = ["KTB", "AAA", "AA+", "AA", "AA-", "A+", "A", "A-", "BBB+", "BBB", "BBB-", "BB+", "BB"]
+    table = portfolio["pv01"]
+    assert table["unit"] == "KRW"
+    assert table["bump_bp"] == 1
+    assert table["ratings"] == ratings
+    assert [row["curve"] for row in table["rows"][:13]] == ratings
+    assert all(row["credit"] for row in table["rows"][:13])
+    assert {row["curve"] for row in table["rows"][13:]} <= {"KOFR", "CD"}
+    assert table["tenors"] == pytest.approx(data["market"]["tenors"])
+
+    for row in table["rows"]:
+        assert len(row["values"]) == len(table["tenors"])
+        assert row["total"] == pytest.approx(sum(row["values"]), abs=0.01)
+    for k, total in enumerate(table["column_totals"]):
+        assert total == pytest.approx(sum(row["values"][k] for row in table["rows"]), abs=0.01)
+    assert table["total"] == pytest.approx(sum(table["column_totals"]), abs=0.01)
+    assert table["total"] == pytest.approx(sum(row["before"] for row in portfolio["key_rates"]), rel=0.002)
+    assert table["total"] == pytest.approx(portfolio["summary"]["delta"], rel=0.02)
+
+    d = single(data, "BND-001", pricing_mode="hybrid")
+    t = d["trades"][0]
+    m = d["market"]
+    zeros = next(c["zeros"] for c in m["curves"] if c["rating"] == t["rating"])
+    tenors = m["tenors"]
+
+    def value(z):
+        total = 0.0
+        n = int(t["maturity"] * 4)
+        for k in range(1, n + 1):
+            time = k / 4
+            if time <= tenors[0]:
+                rate = z[0]
+            elif time >= tenors[-1]:
+                rate = z[-1]
+            else:
+                j = next(j for j in range(1, len(tenors)) if tenors[j] >= time)
+                w = (time - tenors[j - 1]) / (tenors[j] - tenors[j - 1])
+                rate = z[j - 1] * (1 - w) + z[j] * w
+            cf = t["notional"] * (t["fixed"] / 4 + (1 if k == n else 0))
+            total += cf * math.exp(-rate * time)
+        return total
+
+    bond = calculate(d)["pv01"]
+    row = next(r for r in bond["rows"] if r["curve"] == t["rating"])
+    expected = []
+    for i in range(len(tenors)):
+        up, down = zeros[:], zeros[:]
+        up[i] += 0.001
+        down[i] -= 0.001
+        expected.append((value(up) - value(down)) / 20)
+    assert row["values"] == pytest.approx(expected, abs=1.0)
+    for other in bond["rows"]:
+        if other["curve"] != t["rating"]:
+            assert other["values"] == pytest.approx([0.0] * len(tenors), abs=1.0)
+
+    changed = single(data, "BND-001", pricing_mode="hybrid")
+    changed["trades"][0]["notional"] *= 2
+    doubled = calculate(changed)["pv01"]
+    doubled_row = next(r for r in doubled["rows"] if r["curve"] == t["rating"])
+    assert doubled_row["total"] == pytest.approx(2 * row["total"], rel=1e-6)
+
+
 def test_sample_portfolio_and_calibration(portfolio):
     r = portfolio
     assert r["binding"] == "pybind11"

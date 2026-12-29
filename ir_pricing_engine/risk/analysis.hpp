@@ -187,8 +187,8 @@ inline Json analyze(const Json& input) {
   int na = np + int(hedges.size());
 
   std::vector<Scenario> scenarios;
-  auto add_scenario = [&](std::string name, std::string kind, int index, double amount, Market m) {
-    scenarios.push_back({std::move(name), std::move(kind), index, amount, std::move(m)});
+  auto add_scenario = [&](std::string name, std::string kind, int index, double amount, Market m, int curve = -1) {
+    scenarios.push_back({std::move(name), std::move(kind), index, curve, amount, std::move(m)});
   };
 
   const double bump = 0.0010;  // 10 bp central bump, normalized to 1 bp
@@ -203,6 +203,16 @@ inline Json analyze(const Json& input) {
         Market m = market;
         for (auto& c : m.curves) c.zeros[k] += sign * bump;
         add_scenario("key", "key", int(k), sign, std::move(m));
+      }
+    }
+    // One credit or auxiliary curve, one tenor: same 10 bp central bump as DV01.
+    for (size_t c = 0; c < market.curves.size(); ++c) {
+      for (size_t k = 0; k < market.tenors.size(); ++k) {
+        for (int sign : {1, -1}) {
+          Market m = market;
+          m.curves[c].zeros[k] += sign * bump;
+          add_scenario("pv01", "pv01", int(k), sign, std::move(m), int(c));
+        }
       }
     }
     std::set<int> used;
@@ -289,15 +299,16 @@ inline Json analyze(const Json& input) {
     }
   });
 
-  auto find_scenario = [&](const std::string& kind, int index, double amount) -> int {
+  auto find_scenario = [&](const std::string& kind, int index, double amount, int curve = -1) -> int {
     for (size_t i = 0; i < scenarios.size(); ++i)
-      if (scenarios[i].kind == kind && scenarios[i].index == index && scenarios[i].amount == amount)
+      if (scenarios[i].kind == kind && scenarios[i].index == index && scenarios[i].amount == amount &&
+          scenarios[i].curve == curve)
         return int(i);
     return -1;
   };
-  auto central = [&](const std::string& kind, int index, double divisor) {
+  auto central = [&](const std::string& kind, int index, double divisor, int curve = -1) {
     Vec out(na, 0);
-    int up = find_scenario(kind, index, 1), down = find_scenario(kind, index, -1);
+    int up = find_scenario(kind, index, 1, curve), down = find_scenario(kind, index, -1, curve);
     if (up < 0 || down < 0) return out;
     if (!scenario_errors[up].empty() || !scenario_errors[down].empty()) {
       throw std::runtime_error("위험 민감도 계산 실패: " +
@@ -319,6 +330,14 @@ inline Json analyze(const Json& input) {
   Mat key(market.tenors.size(), Vec(na, 0));
   for (size_t k = 0; k < market.tenors.size(); ++k)
     key[k] = central("key", int(k), 2 * bp);
+
+  // pv01[curve][tenor][trade]: value change for a 1 bp rise of that curve tenor.
+  std::vector<Mat> pv01(market.curves.size(), Mat(market.tenors.size(), Vec(na, 0)));
+  if (settings.risk && np > 0) {
+    for (size_t c = 0; c < market.curves.size(); ++c)
+      for (size_t k = 0; k < market.tenors.size(); ++k)
+        pv01[c][k] = central("pv01", int(k), 2 * bp, int(c));
+  }
 
   Vec eurdelta = central("eur", -1, 2);
   Mat vega_buckets(market.smiles.size(), Vec(na, 0));
@@ -589,6 +608,37 @@ inline Json analyze(const Json& input) {
     kr.push(row);
   }
   out["key_rates"] = kr;
+
+  Json pv01_rows = Json::array();
+  Vec pv01_columns(market.tenors.size(), 0);
+  double pv01_total = 0;
+  for (size_t c = 0; c < market.curves.size(); ++c) {
+    Json row = Json::object();
+    row["curve"] = market.ratings[c];
+    row["credit"] = c < 13;
+    Vec values(market.tenors.size(), 0);
+    double row_total = 0;
+    for (size_t k = 0; k < market.tenors.size(); ++k) {
+      values[k] = settings.risk && np > 0 ? portfolio_sum(pv01[c][k]) : 0;
+      row_total += values[k];
+      pv01_columns[k] += values[k];
+    }
+    pv01_total += row_total;
+    row["values"] = Json::from(values);
+    row["total"] = row_total;
+    pv01_rows.push(row);
+  }
+  Json pv01_out = Json::object();
+  pv01_out["unit"] = "KRW";
+  pv01_out["bump_bp"] = 1;
+  Json ratings = Json::array();
+  for (size_t c = 0; c < market.ratings.size() && c < 13; ++c) ratings.push(Json(market.ratings[c]));
+  pv01_out["ratings"] = ratings;
+  pv01_out["tenors"] = Json::from(market.tenors);
+  pv01_out["rows"] = pv01_rows;
+  pv01_out["column_totals"] = Json::from(pv01_columns);
+  pv01_out["total"] = pv01_total;
+  out["pv01"] = pv01_out;
 
   Json credits = Json::array();
   for (int c = 0; c < nc; ++c) {
