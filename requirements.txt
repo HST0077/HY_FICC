@@ -1,6 +1,9 @@
-QuantLib-Python>=1.32
+QuantLib>=1.32
 numpy>=1.24
 pandas>=2.0
 fastapi>=0.115
 uvicorn[standard]>=0.32
 openai>=1.40
+pybind11>=2.12
+psycopg[binary]>=3.1,<4
+PyJWT[crypto]>=2.7,<3
